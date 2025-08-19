@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Book Summary AI Agent</title>
+    <!-- Tailwind CSS CDN for easy styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for the Inter font and overall aesthetics */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; /* Light blue-gray background */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            background-color: #ffffff;
+            border-radius: 1.5rem; /* More rounded corners */
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            padding: 2.5rem;
+            width: 100%;
+            max-width: 800px;
+            text-align: center;
+        }
+        textarea {
+            resize: vertical; /* Allow vertical resizing */
+            min-height: 200px; /* Minimum height for the textarea */
+            max-height: 400px; /* Maximum height for the textarea */
+        }
+        .summary-output {
+            background-color: #e2e8f0; /* Lighter gray for output */
+            border-radius: 0.75rem;
+            padding: 1.5rem;
+            text-align: left;
+            white-space: pre-wrap; /* Preserves whitespace and wraps text */
+            word-wrap: break-word; /* Breaks long words */
+            min-height: 100px;
+        }
+        .loading-spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-left-color: #4f46e5; /* Primary purple color */
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+    <div class="container">
+        <h1 class="text-4xl font-extrabold text-gray-900 mb-6">📖 Book Summary AI Agent</h1>
+        <p class="text-gray-600 mb-8">Paste a book passage or description below, and I'll generate a concise summary for you!</p>
+
+        <div class="mb-6">
+            <textarea
+                id="bookInput"
+                class="w-full p-4 border border-gray-300 rounded-xl focus:ring-purple-500 focus:border-purple-500 text-gray-800"
+                placeholder="Enter book content or a detailed description here..."
+            ></textarea>
+        </div>
+
+        <button
+            id="summarizeBtn"
+            class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-6 rounded-xl transition duration-300 ease-in-out transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-purple-300 mb-8"
+        >
+            Summarize Book
+        </button>
+
+        <div id="loadingIndicator" class="loading-spinner hidden"></div>
+
+        <div class="summary-output mt-6 hidden" id="summaryOutput">
+            <h3 class="text-xl font-semibold text-gray-800 mb-4">Summary:</h3>
+            <p id="summaryText" class="text-gray-700"></p>
+        </div>
+    </div>
+
+    <script>
+        // Get references to DOM elements
+        const bookInput = document.getElementById('bookInput');
+        const summarizeBtn = document.getElementById('summarizeBtn');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const summaryOutput = document.getElementById('summaryOutput');
+        const summaryText = document.getElementById('summaryText');
+
+        // Function to make API calls with exponential backoff
+        async function exponentialBackoffFetch(url, options, retries = 3, delay = 1000) {
+            try {
+                const response = await fetch(url, options);
+                if (!response.ok) {
+                    // If response is not OK, throw an error to trigger retry or catch
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                return response;
+            } catch (error) {
+                if (retries > 0) {
+                    console.warn(`Retrying in ${delay}ms... (${retries} retries left)`);
+                    await new Promise(res => setTimeout(res, delay));
+                    return exponentialBackoffFetch(url, options, retries - 1, delay * 2);
+                } else {
+                    console.error('Max retries exceeded:', error);
+                    throw error; // Re-throw error if max retries are reached
+                }
+            }
+        }
+
+        // Function to generate the book summary
+        async function generateSummary() {
+            const inputContent = bookInput.value.trim();
+
+            if (!inputContent) {
+                summaryOutput.classList.remove('hidden');
+                summaryText.textContent = "Please enter some text to summarize.";
+                return;
+            }
+
+            // Show loading indicator and hide previous summary
+            loadingIndicator.classList.remove('hidden');
+            summaryOutput.classList.add('hidden');
+            summaryText.textContent = ''; // Clear previous text
+
+            try {
+                // Construct the prompt for the language model
+                const prompt = `Please provide a concise summary of the following text, focusing on key themes, characters, and plot points if applicable. Aim for a summary that is about 150-200 words, suitable for a book review or quick understanding:\n\n${inputContent}`;
+
+                // Prepare the payload for the Gemini API
+                let chatHistory = [];
+                chatHistory.push({ role: "user", parts: [{ text: prompt }] });
+
+                const payload = { contents: chatHistory };
+                const apiKey = ""; // Canvas will automatically provide the API key
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+                const response = await exponentialBackoffFetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await response.json();
+
+                if (result.candidates && result.candidates.length > 0 &&
+                    result.candidates[0].content && result.candidates[0].content.parts &&
+                    result.candidates[0].content.parts.length > 0) {
+                    const text = result.candidates[0].content.parts[0].text;
+                    summaryOutput.classList.remove('hidden');
+                    summaryText.textContent = text;
+                } else {
+                    summaryOutput.classList.remove('hidden');
+                    summaryText.textContent = "Could not generate summary. Please try again with different input.";
+                    console.error("Unexpected API response structure:", result);
+                }
+
+            } catch (error) {
+                summaryOutput.classList.remove('hidden');
+                summaryText.textContent = "An error occurred while generating the summary. Please try again.";
+                console.error("Error generating summary:", error);
+            } finally {
+                // Hide loading indicator
+                loadingIndicator.classList.add('hidden');
+            }
+        }
+
+        // Add event listener to the button
+        summarizeBtn.addEventListener('click', generateSummary);
+    </script>
+</body>
+</html>
